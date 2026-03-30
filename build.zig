@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -13,43 +14,60 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
+    const use_vulkan = b.option(bool, "use_vulkan", "Use vulkan renderer") orelse false;
+    const vulkan_validation = b.option(bool, "vulkan_validation", "Enable vulkan validation layer") orelse false;
+    const options = b.addOptions();
+    options.addOption(bool, "use_vulkan", use_vulkan);
+    options.addOption(bool, "vulkan_validation", vulkan_validation);
+
+    exe.root_module.addOptions("build_options", options);
+
+    exe.linkLibC();
+    exe.linkLibCpp();
+
+    exe.root_module.addIncludePath(b.path("vendor/volk"));
+    exe.root_module.addIncludePath(b.path("vendor/vma"));
+
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("vendor/volk/volk.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("vendor/vma/vma_impl.cpp"),
+        .flags = &[_][]const u8{"-std=c++17"},
+    });
+
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("vendor/clay/clay.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+
+    if (builtin.target.os.tag == .windows) {
+        if (std.process.getEnvVarOwned(b.allocator, "VULKAN_SDK")) |sdk_path| {
+            defer b.allocator.free(sdk_path);
+
+            const sdk_include = b.pathJoin(&.{ sdk_path, "Include" });
+            const sdk_lib = b.pathJoin(&.{ sdk_path, "Lib" });
+
+            exe.root_module.addIncludePath(.{ .cwd_relative = sdk_include });
+            exe.root_module.addLibraryPath(.{ .cwd_relative = sdk_lib });
+            exe.root_module.linkSystemLibrary("vulkan-1");
+        } else |_| {
+            exe.root_module.linkSystemLibrary("vulkan-1");
+        }
+    } else {
+        exe.root_module.linkSystemLibrary("vulkan", .{});
+    }
+
     const sdl3 = b.dependency("sdl3", .{
         .target = target,
         .optimize = optimize,
-
-        // Lib options.
-        // .callbacks = false,
-        // .ext_image = false,
-        // .ext_net = false,
-        // .ext_ttf = false,
-        // .log_message_stack_size = 1024,
-        // .main = false,
-        // .renderer_debug_text_stack_size = 1024,
-
-        // Options passed directly to https://github.com/castholm/SDL (SDL3 C Bindings):
-        // .c_sdl_preferred_linkage = .static,
-        // .c_sdl_strip = false,
-        // .c_sdl_sanitize_c = .off,
-        // .c_sdl_lto = .none,
-        // .c_sdl_emscripten_pthreads = false,
-        // .c_sdl_install_build_config_h = false,
-
-        // .image_enable_bmp = true,
-        // .image_enable_gif = true,
-        // .image_enable_jpg = true,
-        // .image_enable_lbm = true,
-        // .image_enable_pcx = true,
-        // .image_enable_png = true,
-        // .image_enable_pnm = true,
-        // .image_enable_qoi = true,
-        // .image_enable_svg = true,
-        // .image_enable_tga = true,
-        // .image_enable_xcf = true,
-        // .image_enable_xpm = true,
-        // .image_enable_xv = true,
     });
-
     exe.root_module.addImport("sdl3", sdl3.module("sdl3"));
+
+    const zmath = b.dependency("zmath", .{});
+    exe.root_module.addImport("zmath", zmath.module("root"));
 
     b.installArtifact(exe);
 
